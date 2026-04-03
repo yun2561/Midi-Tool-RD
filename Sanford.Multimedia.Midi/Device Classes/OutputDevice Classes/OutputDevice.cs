@@ -33,34 +33,18 @@
 #endregion
 
 using System;
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Text;
+using System.Threading;
 
 namespace Sanford.Multimedia.Midi
 {
-	/// <summary>
-	/// Represents a device capable of sending MIDI messages.
-	/// </summary>
-	public sealed class OutputDevice : OutputDeviceBase
-	{
-        #region Win32 Midi Output Functions and Constants
-
-        [DllImport("winmm.dll")]
-        private static extern int midiOutOpen(ref int handle, int deviceID,
-            MidiOutProc proc, int instance, int flags);
-
-        [DllImport("winmm.dll")]
-        private static extern int midiOutClose(int handle);
-
-        #endregion 
-
-        private MidiOutProc midiOutProc;
-
+    /// <summary>
+    /// Represents a device capable of sending MIDI messages.
+    /// </summary>
+    public sealed class OutputDevice : OutputDeviceBase
+    {
         private bool runningStatusEnabled = false;
 
-        private int runningStatus = 0;        
+        private int runningStatus = 0;
 
         #region Construction
 
@@ -69,40 +53,42 @@ namespace Sanford.Multimedia.Midi
         /// </summary>
         public OutputDevice(int deviceID) : base(deviceID)
         {
-            midiOutProc = HandleMessage;
-
-            int result = midiOutOpen(ref hndle, deviceID, midiOutProc, 0, CALLBACK_FUNCTION);
-
-            if(result != MidiDeviceException.MMSYSERR_NOERROR)
+            rtMidiOut = RtMidiNative.OutCreateDefault();
+            uint n = RtMidiNative.GetPortCount(rtMidiOut);
+            if (deviceID < 0 || deviceID >= n)
             {
-                throw new OutputDeviceException(result);
+                RtMidiNative.OutFree(rtMidiOut);
+                rtMidiOut = IntPtr.Zero;
+                throw new OutputDeviceException("Invalid MIDI output device index.");
             }
+
+            RtMidiNative.OpenPort(rtMidiOut, (uint)deviceID, "Sanford.Multimedia.Midi.Output");
+            hndle = Interlocked.Increment(ref NextOutputLogicalHandle);
         }
 
-        #endregion     
-   
+        #endregion
+
         protected override void Dispose(bool disposing)
         {
-            if(disposing)
+            if (disposing)
             {
-                lock(lockObject)
+                lock (lockObject)
                 {
                     Reset();
 
-                    // Close the OutputDevice.
-                    int result = midiOutClose(Handle);
-
-                    if(result != MidiDeviceException.MMSYSERR_NOERROR)
+                    if (rtMidiOut != IntPtr.Zero)
                     {
-                        // Throw an exception.
-                        throw new OutputDeviceException(result);
+                        RtMidiNative.ClosePort(rtMidiOut);
+                        RtMidiNative.OutFree(rtMidiOut);
+                        rtMidiOut = IntPtr.Zero;
                     }
                 }
             }
-            else
+            else if (rtMidiOut != IntPtr.Zero)
             {
-                midiOutReset(Handle);
-                midiOutClose(Handle);
+                RtMidiNative.ClosePort(rtMidiOut);
+                RtMidiNative.OutFree(rtMidiOut);
+                rtMidiOut = IntPtr.Zero;
             }
 
             base.Dispose(disposing);
@@ -111,21 +97,18 @@ namespace Sanford.Multimedia.Midi
         /// <summary>
         /// Closes the OutputDevice.
         /// </summary>
-        /// <exception cref="OutputDeviceException">
-        /// If an error occurred while closing the OutputDevice.
-        /// </exception>
         public override void Close()
         {
             #region Guard
 
-            if(IsDisposed)
+            if (IsDisposed)
             {
                 return;
             }
 
             #endregion
 
-            Dispose(true);            
+            Dispose(true);
         }
 
         /// <summary>
@@ -135,7 +118,7 @@ namespace Sanford.Multimedia.Midi
         {
             #region Require
 
-            if(IsDisposed)
+            if (IsDisposed)
             {
                 throw new ObjectDisposedException(this.GetType().Name);
             }
@@ -151,36 +134,29 @@ namespace Sanford.Multimedia.Midi
         {
             #region Require
 
-            if(IsDisposed)
+            if (IsDisposed)
             {
                 throw new ObjectDisposedException(this.GetType().Name);
             }
 
             #endregion
 
-            lock(lockObject)
+            lock (lockObject)
             {
-                // If running status is enabled.
-                if(runningStatusEnabled)
+                if (runningStatusEnabled)
                 {
-                    // If the message's status value matches the running status.
-                    if(message.Status == runningStatus)
+                    if (message.Status == runningStatus)
                     {
-                        // Send only the two data bytes without the status byte.
-                        Send(message.Message >> 8);
+                        int d1 = (message.Message >> 8) & 0xFF;
+                        int d2 = (message.Message >> 16) & 0xFF;
+                        Send(runningStatus | (d1 << 8) | (d2 << 16));
                     }
-                    // Else the message's status value does not match the running
-                    // status.
                     else
                     {
-                        // Send complete message with status byte.
                         Send(message.Message);
-
-                        // Update running status.
                         runningStatus = message.Status;
                     }
                 }
-                // Else running status has not been enabled.
                 else
                 {
                     Send(message.Message);
@@ -190,7 +166,6 @@ namespace Sanford.Multimedia.Midi
 
         public override void Send(SysExMessage message)
         {
-            // System exclusive cancels running status.
             runningStatus = 0;
 
             base.Send(message);
@@ -200,14 +175,13 @@ namespace Sanford.Multimedia.Midi
         {
             #region Require
 
-            if(IsDisposed)
+            if (IsDisposed)
             {
                 throw new ObjectDisposedException(this.GetType().Name);
             }
 
             #endregion
 
-            // System common cancels running status.
             runningStatus = 0;
 
             base.Send(message);
@@ -228,12 +202,10 @@ namespace Sanford.Multimedia.Midi
             set
             {
                 runningStatusEnabled = value;
-
-                // Reset running status.
                 runningStatus = 0;
             }
         }
-        
+
         #endregion
     }
 
@@ -243,55 +215,21 @@ namespace Sanford.Multimedia.Midi
     /// </summary>
     public class OutputDeviceException : MidiDeviceException
     {
-        #region OutputDeviceException Members
+        private readonly string text;
 
-        #region Win32 Midi Output Error Function
-
-        [DllImport("winmm.dll")]
-        private static extern int midiOutGetErrorText(int errCode, 
-            StringBuilder message, int sizeOfMessage);
-
-        #endregion
-
-        #region Fields
-
-        // The error message.
-        private StringBuilder message = new StringBuilder(128);        
-
-        #endregion
-
-        #region Construction
-
-        /// <summary>
-        /// Initializes a new instance of the OutputDeviceException class with
-        /// the specified error code.
-        /// </summary>
-        /// <param name="errCode">
-        /// The error code.
-        /// </param>
-        public OutputDeviceException(int errCode) : base(errCode)
+        public OutputDeviceException(string message) : base(0)
         {
-            // Get error message.
-            midiOutGetErrorText(errCode, message, message.Capacity);
+            text = message ?? "";
         }
 
-        #endregion
+        public OutputDeviceException(int errCode) : base(errCode)
+        {
+            text = "MIDI output error (code " + errCode + ").";
+        }
 
-        #region Properties
-
-        /// <summary>
-        /// Gets a message that describes the current exception.
-        /// </summary>
         public override string Message
         {
-            get
-            {
-                return message.ToString();
-            }
-        }        
-
-        #endregion
-
-        #endregion
+            get { return text.Length > 0 ? text : base.Message; }
+        }
     }
 }

@@ -32,3 +32,15 @@ D:\Info\Midi_Tool\Sanford.Multimedia.Midi\obj\Debug\Sanford.Multimedia.Midi.cspr
 D:\Info\Midi_Tool\Sanford.Multimedia.Midi\obj\Debug\Sanford.Multimedia.Midi.dll
 D:\Info\Midi_Tool\Sanford.Multimedia.Midi\obj\Debug\Sanford.Multimedia.Midi.pdb
 D:\Info\Midi_Tool\Sanford.Multimedia.Midi\obj\Debug\Sanford.Multimedia.Midi.csprojResolveAssemblyReference.cache
+X:\Midi-Tool-RD-main\Midi-Tool-RD-main\Sanford.Multimedia.Midi\bin\Debug\Sanford.Multimedia.Midi.dll
+X:\Midi-Tool-RD-main\Midi-Tool-RD-main\Sanford.Multimedia.Midi\bin\Debug\Sanford.Multimedia.Midi.pdb
+X:\Midi-Tool-RD-main\Midi-Tool-RD-main\Sanford.Multimedia.Midi\obj\Debug\Sanford.Multimedia.Midi.csproj.AssemblyReference.cache
+X:\Midi-Tool-RD-main\Midi-Tool-RD-main\Sanford.Multimedia.Midi\obj\Debug\Sanford.Multimedia.Midi.UI.DeviceDialog.resources
+X:\Midi-Tool-RD-main\Midi-Tool-RD-main\Sanford.Multimedia.Midi\obj\Debug\Sanford.Multimedia.Midi.UI.InputDeviceDialog.resources
+X:\Midi-Tool-RD-main\Midi-Tool-RD-main\Sanford.Multimedia.Midi\obj\Debug\Sanford.Multimedia.Midi.UI.OutputDeviceDialog.resources
+X:\Midi-Tool-RD-main\Midi-Tool-RD-main\Sanford.Multimedia.Midi\obj\Debug\Sanford.Multimedia.Midi.UI.PianoControlDialog.resources
+X:\Midi-Tool-RD-main\Midi-Tool-RD-main\Sanford.Multimedia.Midi\obj\Debug\Sanford.Multimedia.Midi.csproj.GenerateResource.cache
+X:\Midi-Tool-RD-main\Midi-Tool-RD-main\Sanford.Multimedia.Midi\obj\Debug\Sanford.Multimedia.Midi.csproj.CoreCompileInputs.cache
+X:\Midi-Tool-RD-main\Midi-Tool-RD-main\Sanford.Multimedia.Midi\obj\Debug\Sanford..F7D6B535.Up2Date
+X:\Midi-Tool-RD-main\Midi-Tool-RD-main\Sanford.Multimedia.Midi\obj\Debug\Sanford.Multimedia.Midi.dll
+X:\Midi-Tool-RD-main\Midi-Tool-RD-main\Sanford.Multimedia.Midi\obj\Debug\Sanford.Multimedia.Midi.pdb

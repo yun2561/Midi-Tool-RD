@@ -72,7 +72,15 @@ namespace Sanford.Multimedia.Midi
         {
             get
             {
-                return midiInGetNumDevs();
+                IntPtr d = RtMidiNative.InCreateDefault();
+                try
+                {
+                    return (int)RtMidiNative.GetPortCount(d);
+                }
+                finally
+                {
+                    RtMidiNative.InFree(d);
+                }
             }
         }
     }

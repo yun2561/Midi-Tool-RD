@@ -34,7 +34,6 @@
 
 using System;
 using System.Runtime.InteropServices;
-using System.Threading;
 using Sanford.Multimedia;
 
 namespace Sanford.Multimedia.Midi
@@ -45,16 +44,6 @@ namespace Sanford.Multimedia.Midi
 	public abstract class MidiDevice : Device
 	{
         #region MidiDevice Members
-
-        #region Win32 Midi Device Functions
-
-        [DllImport("winmm.dll")]
-        private static extern int midiConnect(int handleA, int handleB, int reserved);         
-
-        [DllImport("winmm.dll")]
-        private static extern int midiDisconnect(int handleA, int handleB, int reserved);             
-
-        #endregion
 
         // Size of the MidiHeader structure.
         protected static readonly int SizeOfMidiHeader;
@@ -84,12 +73,8 @@ namespace Sanford.Multimedia.Midi
         /// </exception>
         public static void Connect(int handleA, int handleB)
         {
-            int result = midiConnect(handleA, handleB, 0);
-
-            if(result != MidiDeviceException.MMSYSERR_NOERROR)
-            {
-                throw new MidiDeviceException(result);
-            }
+            throw new NotSupportedException(
+                "MidiDevice.Connect is not supported with the RtMidi backend (there is no winmm-style MIDI thru handle pairing).");
         }
 
         /// <summary>
@@ -107,12 +92,8 @@ namespace Sanford.Multimedia.Midi
         /// </exception>
         public static void Disconnect(int handleA, int handleB)
         {
-            int result = midiDisconnect(handleA, handleB, 0);
-
-            if(result != MidiDeviceException.MMSYSERR_NOERROR)
-            {
-                throw new MidiDeviceException(result);
-            }
+            throw new NotSupportedException(
+                "MidiDevice.Disconnect is not supported with the RtMidi backend.");
         }        
 
         #endregion        

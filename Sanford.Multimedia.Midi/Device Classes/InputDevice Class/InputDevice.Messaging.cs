@@ -33,51 +33,18 @@
 #endregion
 
 using System;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Threading;
 using Sanford.Multimedia;
 
 namespace Sanford.Multimedia.Midi
 {
     public partial class InputDevice : MidiDevice
     {
-        private void HandleMessage(int handle, int msg, int instance, int param1, int param2)
-        {
-            if(msg == MIM_OPEN)
-            {
-            }
-            else if(msg == MIM_CLOSE)
-            {
-            }
-            else if(msg == MIM_DATA)
-            {
-                delegateQueue.Post(HandleShortMessage, param1);
-            }
-            else if(msg == MIM_MOREDATA)
-            {
-                delegateQueue.Post(HandleShortMessage, param1);
-            }
-            else if(msg == MIM_LONGDATA)
-            {
-                delegateQueue.Post(HandleSysExMessage, new IntPtr(param1));
-            }
-            else if(msg == MIM_ERROR)
-            {
-                delegateQueue.Post(HandleInvalidShortMessage, param1);
-            }
-            else if(msg == MIM_LONGERROR)
-            {
-                delegateQueue.Post(HandleInvalidSysExMessage, new IntPtr(param1));
-            }
-        }
-
         private void HandleShortMessage(object state)
         {
             int message = (int)state;
             int status = ShortMessage.UnpackStatus(message);
 
-            if(status >= (int)ChannelCommand.NoteOff &&
+            if (status >= (int)ChannelCommand.NoteOff &&
                 status <= (int)ChannelCommand.PitchWheel +
                 ChannelMessage.MidiChannelMaxValue)
             {
@@ -86,7 +53,7 @@ namespace Sanford.Multimedia.Midi
 
                 OnChannelMessageReceived(new ChannelMessageEventArgs(cmBuilder.Result));
             }
-            else if(status == (int)SysCommonType.MidiTimeCode ||
+            else if (status == (int)SysCommonType.MidiTimeCode ||
                 status == (int)SysCommonType.SongPositionPointer ||
                 status == (int)SysCommonType.SongSelect ||
                 status == (int)SysCommonType.TuneRequest)
@@ -100,7 +67,7 @@ namespace Sanford.Multimedia.Midi
             {
                 SysRealtimeMessageEventArgs e = null;
 
-                switch((SysRealtimeType)status)
+                switch ((SysRealtimeType)status)
                 {
                     case SysRealtimeType.ActiveSense:
                         e = SysRealtimeMessageEventArgs.ActiveSense;
@@ -135,143 +102,30 @@ namespace Sanford.Multimedia.Midi
             }
         }
 
-        private void HandleSysExMessage(object state)
+        private void HandleRtMidiSysExPayload(object state)
         {
-            lock(lockObject)
+            byte[] data = (byte[])state;
+
+            lock (lockObject)
             {
-                IntPtr headerPtr = (IntPtr)state;
+                if (resetting)
+                    return;
 
-                MidiHeader header = (MidiHeader)Marshal.PtrToStructure(headerPtr, typeof(MidiHeader));
-
-                if(!resetting)
+                if (data.Length > 0 && data[0] == 0xF0 && data[data.Length - 1] == 0xF7)
                 {
-                    for(int i = 0; i < header.bytesRecorded; i++)
-                    {
-                        sysExData.Add(Marshal.ReadByte(header.data, i));
-                    }
-
-                    if(sysExData[0] == 0xF0 && sysExData[sysExData.Count - 1] == 0xF7)
-                    {
-                        SysExMessage message = new SysExMessage(sysExData.ToArray());
-
-                        sysExData.Clear();
-
-                        OnSysExMessageReceived(new SysExMessageEventArgs(message));
-                    }
-
-                    int result = AddSysExBuffer();
-
-                    if(result != DeviceException.MMSYSERR_NOERROR)
-                    {
-                        Exception ex = new InputDeviceException(result);
-
-                        OnError(new ErrorEventArgs(ex));
-                    }
+                    SysExMessage message = new SysExMessage(data);
+                    OnSysExMessageReceived(new SysExMessageEventArgs(message));
                 }
-
-                ReleaseBuffer(headerPtr);
-            }
-        }
-
-        private void HandleInvalidShortMessage(object state)
-        {
-            OnInvalidShortMessageReceived(new InvalidShortMessageEventArgs((int)state));
-        }
-
-        private void HandleInvalidSysExMessage(object state)
-        {
-            lock(lockObject)
-            {
-                IntPtr headerPtr = (IntPtr)state;
-
-                MidiHeader header = (MidiHeader)Marshal.PtrToStructure(headerPtr, typeof(MidiHeader));
-
-                if(!resetting)
+                else
                 {
-                    byte[] data = new byte[header.bytesRecorded];
-
-                    Marshal.Copy(header.data, data, 0, data.Length);
-
                     OnInvalidSysExMessageReceived(new InvalidSysExMessageEventArgs(data));
-
-                    int result = AddSysExBuffer();
-
-                    if(result != DeviceException.MMSYSERR_NOERROR)
-                    {
-                        Exception ex = new InputDeviceException(result);
-
-                        OnError(new ErrorEventArgs(ex));
-                    }
                 }
-
-                ReleaseBuffer(headerPtr);
             }
-        }
-
-        private void ReleaseBuffer(IntPtr headerPtr)
-        {
-            int result = midiInUnprepareHeader(Handle, headerPtr, SizeOfMidiHeader);
-
-            if(result != DeviceException.MMSYSERR_NOERROR)
-            {
-                Exception ex = new InputDeviceException(result);
-
-                OnError(new ErrorEventArgs(ex));
-            }
-
-            headerBuilder.Destroy(headerPtr);
-
-            bufferCount--;
-
-            Debug.Assert(bufferCount >= 0);
-
-            Monitor.Pulse(lockObject);
         }
 
         public int AddSysExBuffer()
         {
-            int result;
-
-            // Initialize the MidiHeader builder.
-            headerBuilder.BufferLength = sysExBufferSize;
-            headerBuilder.Build();
-
-            // Get the pointer to the built MidiHeader.
-            IntPtr headerPtr = headerBuilder.Result;
-
-            // Prepare the header to be used.
-            result = midiInPrepareHeader(Handle, headerPtr, SizeOfMidiHeader);
-
-            // If the header was perpared successfully.
-            if(result == DeviceException.MMSYSERR_NOERROR)
-            {
-                bufferCount++;
-
-                // Add the buffer to the InputDevice.
-                result = midiInAddBuffer(Handle, headerPtr, SizeOfMidiHeader);
-
-                // If the buffer could not be added.
-                if(result != MidiDeviceException.MMSYSERR_NOERROR)
-                {
-                    // Unprepare header - there's a chance that this will fail 
-                    // for whatever reason, but there's not a lot that can be
-                    // done at this point.
-                    midiInUnprepareHeader(Handle, headerPtr, SizeOfMidiHeader);
-
-                    bufferCount--;
-
-                    // Destroy header.
-                    headerBuilder.Destroy();
-                }
-            }
-            // Else the header could not be prepared.
-            else
-            {
-                // Destroy header.
-                headerBuilder.Destroy();
-            }
-
-            return result;
+            return DeviceException.MMSYSERR_NOERROR;
         }
     }
 }

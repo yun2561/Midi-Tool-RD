@@ -32,6 +32,8 @@
 
 #endregion
 
+using System;
+using System.Runtime.InteropServices;
 using System.Threading;
 using Sanford.Threading;
 
@@ -47,27 +49,30 @@ namespace Sanford.Multimedia.Midi
         /// </summary>
         public InputDevice(int deviceID) : base(deviceID)
         {
-            midiInProc = HandleMessage;
-
-            int result = midiInOpen(ref handle, deviceID, midiInProc, 0, CALLBACK_FUNCTION);
-            
-
-            if(result == MidiDeviceException.MMSYSERR_NOERROR)
+            rtMidiIn = RtMidiNative.InCreateDefault();
+            uint n = RtMidiNative.GetPortCount(rtMidiIn);
+            if (deviceID < 0 || deviceID >= n)
             {
-                delegateQueue = new DelegateQueue();
+                RtMidiNative.InFree(rtMidiIn);
+                rtMidiIn = IntPtr.Zero;
+                throw new InputDeviceException("Invalid MIDI input device index.");
             }
-            else
-            {
-                throw new InputDeviceException(result);
-            }
+
+            RtMidiNative.OpenPort(rtMidiIn, (uint)deviceID, "Sanford.Multimedia.Midi.Input");
+            handle = Interlocked.Increment(ref NextInputLogicalHandle);
+            selfGCHandle = GCHandle.Alloc(this, GCHandleType.Normal);
+            delegateQueue = new DelegateQueue();
         }
+
+        private static int NextInputLogicalHandle;
 
         ~InputDevice()
         {
-            if(!IsDisposed)
+            if (!IsDisposed && rtMidiIn != IntPtr.Zero)
             {
-                midiInReset(Handle);
-                midiInClose(Handle);
+                RtMidiNative.InCancelCallback(rtMidiIn);
+                RtMidiNative.ClosePort(rtMidiIn);
+                RtMidiNative.InFree(rtMidiIn);
             }
         }
 

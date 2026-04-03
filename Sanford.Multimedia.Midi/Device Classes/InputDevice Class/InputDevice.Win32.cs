@@ -39,57 +39,54 @@ namespace Sanford.Multimedia.Midi
 {
     public partial class InputDevice
     {
-        // Represents the method that handles messages from Windows.
-        private delegate void MidiInProc(int handle, int msg, int instance, int param1, int param2); 
+        private static readonly RtMidiNative.RtMidiCCallback RtmidiInputThunk = OnRtMidiInputStatic;
 
-        #region Win32 MIDI Input Functions and Constants
+        private static void OnRtMidiInputStatic(double timeStamp, IntPtr message, UIntPtr messageSize,
+            IntPtr userData)
+        {
+            if (userData == IntPtr.Zero || message == IntPtr.Zero)
+                return;
 
-        [DllImport("winmm.dll")]
-        private static extern int midiInOpen(ref int handle, int deviceID,
-            MidiInProc proc, int instance, int flags);
+            GCHandle gch;
+            try
+            {
+                gch = GCHandle.FromIntPtr(userData);
+            }
+            catch
+            {
+                return;
+            }
 
-        [DllImport("winmm.dll")]
-        private static extern int midiInClose(int handle);
+            InputDevice dev = gch.Target as InputDevice;
+            if (dev == null)
+                return;
 
-        [DllImport("winmm.dll")]
-        private static extern int midiInStart(int handle);
+            int n = (int)messageSize.ToUInt32();
+            if (n <= 0)
+                return;
 
-        [DllImport("winmm.dll")]
-        private static extern int midiInStop(int handle);
+            lock (dev.lockObject)
+            {
+                if (!dev.recording)
+                    return;
+            }
 
-        [DllImport("winmm.dll")]
-        private static extern int midiInReset(int handle);
+            byte[] buf = new byte[n];
+            Marshal.Copy(message, buf, 0, n);
 
-        [DllImport("winmm.dll")]
-        private static extern int midiInPrepareHeader(int handle,
-            IntPtr headerPtr, int sizeOfMidiHeader);
-
-        [DllImport("winmm.dll")]
-        private static extern int midiInUnprepareHeader(int handle,
-            IntPtr headerPtr, int sizeOfMidiHeader);
-
-        [DllImport("winmm.dll")]
-        private static extern int midiInAddBuffer(int handle,
-            IntPtr headerPtr, int sizeOfMidiHeader);
-
-        [DllImport("winmm.dll")]
-        private static extern int midiInGetDevCaps(int deviceID,
-            ref MidiInCaps caps, int sizeOfMidiInCaps);
-
-        [DllImport("winmm.dll")]
-        private static extern int midiInGetNumDevs();
-
-        private const int MIDI_IO_STATUS = 0x00000020;
-
-        private const int MIM_OPEN = 0x3C1;
-        private const int MIM_CLOSE = 0x3C2;
-        private const int MIM_DATA = 0x3C3;
-        private const int MIM_LONGDATA = 0x3C4;
-        private const int MIM_ERROR = 0x3C5;
-        private const int MIM_LONGERROR = 0x3C6;
-        private const int MIM_MOREDATA = 0x3CC;
-        private const int MHDR_DONE = 0x00000001;
-
-        #endregion        
+            if (n <= 3)
+            {
+                int packed = buf[0];
+                if (n > 1)
+                    packed |= buf[1] << 8;
+                if (n > 2)
+                    packed |= buf[2] << 16;
+                dev.delegateQueue.Post(dev.HandleShortMessage, packed);
+            }
+            else
+            {
+                dev.delegateQueue.Post(dev.HandleRtMidiSysExPayload, buf);
+            }
+        }
     }
 }

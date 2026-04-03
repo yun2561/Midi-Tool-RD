@@ -33,8 +33,7 @@
 #endregion
 
 using System;
-using System.Diagnostics;
-using System.Threading;
+using System.Runtime.InteropServices;
 
 namespace Sanford.Multimedia.Midi
 {
@@ -74,38 +73,12 @@ namespace Sanford.Multimedia.Midi
 
             #endregion
 
-            lock(lockObject)
+            lock (lockObject)
             {
-                int result = AddSysExBuffer();
-
-                if(result == DeviceException.MMSYSERR_NOERROR)
-                {
-                    result = AddSysExBuffer();
-                }
-
-                if(result == DeviceException.MMSYSERR_NOERROR)
-                {
-                    result = AddSysExBuffer();
-                }
-
-                if(result == DeviceException.MMSYSERR_NOERROR)
-                {
-                    result = AddSysExBuffer();
-                }
-
-                if(result == DeviceException.MMSYSERR_NOERROR)
-                {
-                    result = midiInStart(Handle);
-                }
-
-                if(result == MidiDeviceException.MMSYSERR_NOERROR)
-                {
-                    recording = true;
-                }
-                else
-                {
-                    throw new InputDeviceException(result);
-                }
+                RtMidiNative.InSetCallback(rtMidiIn, RtmidiInputThunk, GCHandle.ToIntPtr(selfGCHandle));
+                RtMidiNative.InIgnoreTypes(rtMidiIn, false, false, false);
+                RtMidiNative.ThrowIfNotOk(rtMidiIn, "starting MIDI input");
+                recording = true;
             }
         }
 
@@ -129,18 +102,11 @@ namespace Sanford.Multimedia.Midi
 
             #endregion
 
-            lock(lockObject)
+            lock (lockObject)
             {
-                int result = midiInStop(Handle);
-
-                if(result == MidiDeviceException.MMSYSERR_NOERROR)
-                {
-                    recording = false;
-                }
-                else
-                {
-                    throw new InputDeviceException(result);
-                }
+                RtMidiNative.InCancelCallback(rtMidiIn);
+                RtMidiNative.DrainInput(rtMidiIn);
+                recording = false;
             }
         }
 
@@ -155,45 +121,42 @@ namespace Sanford.Multimedia.Midi
 
             #endregion
 
-            lock(lockObject)
+            lock (lockObject)
             {
                 resetting = true;
 
-                int result = midiInReset(Handle);                
-
-                if(result == MidiDeviceException.MMSYSERR_NOERROR)
-                {
-                    recording = false;
-
-                    while(bufferCount > 0)
-                    {
-                        Monitor.Wait(lockObject);
-                    }
-
-                    resetting = false;
-                }
-                else
-                {
-                    resetting = false;
-
-                    throw new InputDeviceException(result);
-                }
+                RtMidiNative.InCancelCallback(rtMidiIn);
+                RtMidiNative.DrainInput(rtMidiIn);
+                recording = false;
+                resetting = false;
             }
         }
         
         public static MidiInCaps GetDeviceCapabilities(int deviceID)
         {
-            int result;
-            MidiInCaps caps = new MidiInCaps();
-
-            result = midiInGetDevCaps(deviceID, ref caps, SizeOfMidiHeader);
-
-            if(result != MidiDeviceException.MMSYSERR_NOERROR)
+            IntPtr d = RtMidiNative.InCreateDefault();
+            try
             {
-                throw new InputDeviceException(result);
-            }
+                uint n = RtMidiNative.GetPortCount(d);
+                if (deviceID < 0 || deviceID >= n)
+                    throw new InputDeviceException("Invalid MIDI input device index.");
 
-            return caps;
+                string name = RtMidiNative.GetPortName(d, (uint)deviceID);
+                MidiInCaps caps = new MidiInCaps();
+                caps.name = TrimMidiCapsName(name);
+                return caps;
+            }
+            finally
+            {
+                RtMidiNative.InFree(d);
+            }
+        }
+
+        private static string TrimMidiCapsName(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return "";
+            return name.Length > 31 ? name.Substring(0, 31) : name;
         }
 
         public override void Dispose()

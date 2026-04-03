@@ -34,8 +34,6 @@
 
 using System;
 using System.ComponentModel;
-using System.Runtime.InteropServices;
-using System.Text;
 
 namespace Sanford.Multimedia.Midi
 {
@@ -46,28 +44,32 @@ namespace Sanford.Multimedia.Midi
     {
         protected override void Dispose(bool disposing)
         {
-            if(disposing)
+            if (disposing)
             {
-                lock(lockObject)
+                lock (lockObject)
                 {
-                    Reset();
-
-                    int result = midiInClose(handle);
-
-                    if(result == MidiDeviceException.MMSYSERR_NOERROR)
+                    if (rtMidiIn != IntPtr.Zero)
                     {
+                        RtMidiNative.InCancelCallback(rtMidiIn);
+                        RtMidiNative.DrainInput(rtMidiIn);
+                        RtMidiNative.ClosePort(rtMidiIn);
+                        RtMidiNative.InFree(rtMidiIn);
+                        rtMidiIn = IntPtr.Zero;
+                    }
+
+                    if (selfGCHandle.IsAllocated)
+                        selfGCHandle.Free();
+
+                    if (delegateQueue != null)
                         delegateQueue.Dispose();
-                    }
-                    else
-                    {
-                        throw new InputDeviceException(result);
-                    }
                 }
             }
-            else
+            else if (rtMidiIn != IntPtr.Zero)
             {
-                midiInReset(Handle);
-                midiInClose(Handle);
+                RtMidiNative.InCancelCallback(rtMidiIn);
+                RtMidiNative.ClosePort(rtMidiIn);
+                RtMidiNative.InFree(rtMidiIn);
+                rtMidiIn = IntPtr.Zero;
             }
 
             base.Dispose(disposing);
@@ -80,55 +82,21 @@ namespace Sanford.Multimedia.Midi
     /// </summary>
     public class InputDeviceException : MidiDeviceException
     {
-        #region InputDeviceException Members
+        private readonly string text;
 
-        #region Win32 Midi Input Error Function
+        public InputDeviceException(string message) : base(0)
+        {
+            text = message ?? "";
+        }
 
-        [DllImport("winmm.dll")]
-        private static extern int midiInGetErrorText(int errCode, 
-            StringBuilder errMsg, int sizeOfErrMsg);
-
-        #endregion
-
-        #region Fields
-
-        // Error message.
-        private StringBuilder errMsg = new StringBuilder(128);
-
-        #endregion 
-
-        #region Construction
-
-        /// <summary>
-        /// Initializes a new instance of the InputDeviceException class with
-        /// the specified error code.
-        /// </summary>
-        /// <param name="errCode">
-        /// The error code.
-        /// </param>
         public InputDeviceException(int errCode) : base(errCode)
         {
-            // Get error message.
-            midiInGetErrorText(errCode, errMsg, errMsg.Capacity);
+            text = "MIDI input error (code " + errCode + ").";
         }
 
-        #endregion
-
-        #region Properties
-
-        /// <summary>
-        /// Gets a message that describes the current exception.
-        /// </summary>
         public override string Message
         {
-            get
-            {
-                return errMsg.ToString();
-            }
+            get { return text.Length > 0 ? text : base.Message; }
         }
-
-        #endregion
-
-        #endregion
     }
 }

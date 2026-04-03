@@ -35,6 +35,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Threading;
 using Sanford.Threading;
 
@@ -46,21 +47,19 @@ namespace Sanford.Multimedia.Midi
 
         private DelegateQueue delegateQueue = null;
 
-        private volatile int bufferCount = 0;
-
         private readonly object lockObject = new object();
 
-        private MidiInProc midiInProc;
-
         private bool recording = false;
-
-        private MidiHeaderBuilder headerBuilder = new MidiHeaderBuilder();
 
         private ChannelMessageBuilder cmBuilder = new ChannelMessageBuilder();
 
         private SysCommonMessageBuilder scBuilder = new SysCommonMessageBuilder();
 
         private int handle = 0;
+
+        private IntPtr rtMidiIn = IntPtr.Zero;
+
+        private GCHandle selfGCHandle;
 
         private volatile bool resetting = false;
 

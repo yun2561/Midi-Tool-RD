@@ -33,9 +33,6 @@
 #endregion
 
 using System;
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Threading;
 using Sanford.Threading;
 
@@ -43,53 +40,19 @@ namespace Sanford.Multimedia.Midi
 {
     public abstract class OutputDeviceBase : MidiDevice
     {
-        [DllImport("winmm.dll")]
-        protected static extern int midiOutReset(int handle);
-
-        [DllImport("winmm.dll")]
-        protected static extern int midiOutShortMsg(int handle, int message);
-
-        [DllImport("winmm.dll")]
-        protected static extern int midiOutPrepareHeader(int handle,
-            IntPtr headerPtr, int sizeOfMidiHeader);
-
-        [DllImport("winmm.dll")]
-        protected static extern int midiOutUnprepareHeader(int handle,
-            IntPtr headerPtr, int sizeOfMidiHeader);
-
-        [DllImport("winmm.dll")]
-        protected static extern int midiOutLongMsg(int handle,
-            IntPtr headerPtr, int sizeOfMidiHeader);
-
-        [DllImport("winmm.dll")]
-        protected static extern int midiOutGetDevCaps(int deviceID,
-            ref MidiOutCaps caps, int sizeOfMidiOutCaps);
-
-        [DllImport("winmm.dll")]
-        protected static extern int midiOutGetNumDevs();
-
-        protected const int MOM_OPEN = 0x3C7;
-        protected const int MOM_CLOSE = 0x3C8;
-        protected const int MOM_DONE = 0x3C9;
-
         protected delegate void GenericDelegate<T>(T args);
 
-        // Represents the method that handles messages from Windows.
-        protected delegate void MidiOutProc(int handle, int msg, int instance, int param1, int param2);
-
-        // For releasing buffers.
         protected DelegateQueue delegateQueue = new DelegateQueue();
-        
+
         protected readonly object lockObject = new object();
 
-        // The number of buffers still in the queue.
         protected int bufferCount = 0;
 
-        // Builds MidiHeader structures for sending system exclusive messages.
-        private MidiHeaderBuilder headerBuilder = new MidiHeaderBuilder();
+        protected IntPtr rtMidiOut = IntPtr.Zero;
 
-        // The device handle.
-        protected int hndle = 0;        
+        protected int hndle = 0;
+
+        protected static int NextOutputLogicalHandle;
 
         public OutputDeviceBase(int deviceID) : base(deviceID)
         {
@@ -102,7 +65,7 @@ namespace Sanford.Multimedia.Midi
 
         protected override void Dispose(bool disposing)
         {
-            if(disposing)
+            if (disposing)
             {
                 delegateQueue.Dispose();
             }
@@ -114,7 +77,7 @@ namespace Sanford.Multimedia.Midi
         {
             #region Require
 
-            if(IsDisposed)
+            if (IsDisposed)
             {
                 throw new ObjectDisposedException(this.GetType().Name);
             }
@@ -128,48 +91,23 @@ namespace Sanford.Multimedia.Midi
         {
             #region Require
 
-            if(IsDisposed)
+            if (IsDisposed)
             {
                 throw new ObjectDisposedException(this.GetType().Name);
             }
 
             #endregion
 
-            lock(lockObject)
+            lock (lockObject)
             {
-                headerBuilder.InitializeBuffer(message);
-                headerBuilder.Build();
-
-                // Prepare system exclusive buffer.
-                int result = midiOutPrepareHeader(Handle, headerBuilder.Result, SizeOfMidiHeader);
-
-                // If the system exclusive buffer was prepared successfully.
-                if(result == MidiDeviceException.MMSYSERR_NOERROR)
+                byte[] data = message.GetBytes();
+                try
                 {
-                    bufferCount++;
-
-                    // Send system exclusive message.
-                    result = midiOutLongMsg(Handle, headerBuilder.Result, SizeOfMidiHeader);
-
-                    // If the system exclusive message could not be sent.
-                    if(result != MidiDeviceException.MMSYSERR_NOERROR)
-                    {
-                        midiOutUnprepareHeader(Handle, headerBuilder.Result, SizeOfMidiHeader);
-                        bufferCount--;
-                        headerBuilder.Destroy();
-
-                        // Throw an exception.
-                        throw new OutputDeviceException(result);
-                    }
+                    RtMidiNative.OutSendBytes(rtMidiOut, data, data.Length);
                 }
-                // Else the system exclusive buffer could not be prepared.
-                else
+                catch (InvalidOperationException ex)
                 {
-                    // Destroy system exclusive buffer.
-                    headerBuilder.Destroy();
-
-                    // Throw an exception.
-                    throw new OutputDeviceException(result);
+                    throw new OutputDeviceException(ex.Message);
                 }
             }
         }
@@ -178,7 +116,7 @@ namespace Sanford.Multimedia.Midi
         {
             #region Require
 
-            if(IsDisposed)
+            if (IsDisposed)
             {
                 throw new ObjectDisposedException(this.GetType().Name);
             }
@@ -192,7 +130,7 @@ namespace Sanford.Multimedia.Midi
         {
             #region Require
 
-            if(IsDisposed)
+            if (IsDisposed)
             {
                 throw new ObjectDisposedException(this.GetType().Name);
             }
@@ -206,123 +144,85 @@ namespace Sanford.Multimedia.Midi
         {
             #region Require
 
-            if(IsDisposed)
+            if (IsDisposed)
             {
                 throw new ObjectDisposedException(this.GetType().Name);
             }
 
             #endregion
 
-            lock(lockObject)
+            lock (lockObject)
             {
-                // Reset the OutputDevice.
-                int result = midiOutReset(Handle); 
-
-                if(result == MidiDeviceException.MMSYSERR_NOERROR)
+                while (bufferCount > 0)
                 {
-                    while(bufferCount > 0)
-                    {
-                        Monitor.Wait(lockObject);
-                    }
+                    Monitor.Wait(lockObject);
                 }
-                else
-                {
-                    // Throw an exception.
-                    throw new OutputDeviceException(result);
-                }                
+
+                Monitor.PulseAll(lockObject);
             }
-        }        
+        }
 
         protected void Send(int message)
         {
-            lock(lockObject)
+            lock (lockObject)
             {
-                int result = midiOutShortMsg(Handle, message);
+                int st = message & 0xFF;
+                int len = RtMidiNative.ShortMessageByteLength(st);
+                if (len <= 0)
+                    return;
 
-                if(result != MidiDeviceException.MMSYSERR_NOERROR)
+                try
                 {
-                    throw new OutputDeviceException(result);
+                    RtMidiNative.OutSendPacked(rtMidiOut, message, len);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new OutputDeviceException(ex.Message);
                 }
             }
         }
 
         public static MidiOutCaps GetDeviceCapabilities(int deviceID)
         {
-            MidiOutCaps caps = new MidiOutCaps();
-
-            // Get the device's capabilities.
-            int result = midiOutGetDevCaps(deviceID, ref caps, Marshal.SizeOf(caps));
-
-            // If the capabilities could not be retrieved.
-            if(result != MidiDeviceException.MMSYSERR_NOERROR)
+            IntPtr d = RtMidiNative.OutCreateDefault();
+            try
             {
-                // Throw an exception.
-                throw new OutputDeviceException(result);
-            }
+                uint n = RtMidiNative.GetPortCount(d);
+                if (deviceID < 0 || deviceID >= n)
+                    throw new OutputDeviceException("Invalid MIDI output device index.");
 
-            return caps;
+                string name = RtMidiNative.GetPortName(d, (uint)deviceID);
+                MidiOutCaps caps = new MidiOutCaps();
+                caps.name = name.Length > 31 ? name.Substring(0, 31) : name;
+                return caps;
+            }
+            finally
+            {
+                RtMidiNative.OutFree(d);
+            }
         }
 
-        // Handles Windows messages.
         protected virtual void HandleMessage(int handle, int msg, int instance, int param1, int param2)
         {
-            if(msg == MOM_OPEN)
-            {
-            }
-            else if(msg == MOM_CLOSE)
-            {
-            }
-            else if(msg == MOM_DONE)
-            {
-                delegateQueue.Post(ReleaseBuffer, new IntPtr(param1));
-            }
-        }
-
-        // Releases buffers.
-        private void ReleaseBuffer(object state)
-        {
-            lock(lockObject)
-            {
-                IntPtr headerPtr = (IntPtr)state;
-
-                // Unprepare the buffer.
-                int result = midiOutUnprepareHeader(Handle, headerPtr, SizeOfMidiHeader);
-
-                if(result != MidiDeviceException.MMSYSERR_NOERROR)
-                {
-                    Exception ex = new OutputDeviceException(result);
-
-                    OnError(new ErrorEventArgs(ex));
-                }
-
-                // Release the buffer resources.
-                headerBuilder.Destroy(headerPtr);
-
-                bufferCount--;
-
-                Monitor.Pulse(lockObject);
-
-                Debug.Assert(bufferCount >= 0);                
-            }
         }
 
         public override void Dispose()
         {
             #region Guard
 
-            if(IsDisposed)
+            if (IsDisposed)
             {
                 return;
             }
 
             #endregion
 
-            lock(lockObject)
+            lock (lockObject)
             {
-                Close();          
+                Close();
             }
         }
-        
+
         public override int Handle
         {
             get
@@ -335,8 +235,16 @@ namespace Sanford.Multimedia.Midi
         {
             get
             {
-                return midiOutGetNumDevs();
+                IntPtr d = RtMidiNative.OutCreateDefault();
+                try
+                {
+                    return (int)RtMidiNative.GetPortCount(d);
+                }
+                finally
+                {
+                    RtMidiNative.OutFree(d);
+                }
             }
-        }        
+        }
     }
 }
